@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+*.spec.bak
+
+# Build artifacts
+build/
+dist/
+*.exe
+*.fdownload.json
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
