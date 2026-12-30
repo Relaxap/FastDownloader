@@ -9,6 +9,7 @@
 """
 
 import ctypes
+import ctypes.wintypes
 import hashlib
 import json
 import os
@@ -23,13 +24,13 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-from PySide6.QtCore import QObject, QTimer, Signal, Qt, QPointF, QRectF
+from PySide6.QtCore import QEvent, QObject, QTimer, QPoint, Signal, Qt, QPointF, QRectF
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-    QPushButton, QStyle, QStyledItemDelegate, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QGraphicsDropShadowEffect, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QMessageBox, QPlainTextEdit, QPushButton, QStyle, QStyledItemDelegate,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -658,6 +659,16 @@ STATUS_COLORS = {
 
 STYLE_SHEET = f"""
     QWidget {{ background: {PALETTE['bg']}; color: {PALETTE['ink']}; }}
+    QFrame#shell {{ background: {PALETTE['bg']}; border: 1px solid {PALETTE['line']}; border-radius: 12px; }}
+    QFrame#shellMax {{ background: {PALETTE['bg']}; border: 0; border-radius: 0; }}
+    QFrame#titleBar {{ background: transparent; border: 0; }}
+    QPushButton#winBtn {{
+        background: transparent; border: 0; border-radius: 6px;
+        color: {PALETTE['ink_soft']}; font-size: 13px; padding: 0;
+        min-width: 32px; max-width: 32px; min-height: 28px; max-height: 28px;
+    }}
+    QPushButton#winBtn:hover {{ background: #EAE5DC; color: {PALETTE['ink']}; }}
+    QPushButton#winBtnClose:hover {{ background: {PALETTE['err_bg']}; color: {PALETTE['err']}; }}
     QFrame#card {{ background: {PALETTE['card']}; border: 1px solid {PALETTE['line']}; border-radius: 12px; }}
     QFrame#accentBar {{ background: {PALETTE['gold']}; border: 0; border-radius: 2px; }}
     QFrame#divider {{ background: {PALETTE['line']}; border: 0; max-height: 1px; }}
@@ -828,6 +839,76 @@ class BrandMark(QWidget):
         p.end()
 
 
+class MiniBrand(QWidget):
+    """标题栏小徽章"""
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(26, 26)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(PALETTE["accent"]))
+        p.drawRoundedRect(QRectF(0.5, 0.5, 25, 25), 7, 7)
+        p.setBrush(QColor(PALETTE["gold"]))
+        p.drawRoundedRect(QRectF(11.5, 5.5, 3, 9), 1.5, 1.5)
+        p.drawPolygon([QPointF(6.5, 12.5), QPointF(19.5, 12.5), QPointF(13, 20)])
+        p.end()
+
+
+class TitleBar(QFrame):
+    """浅色自绘标题栏：支持拖拽移动与双击最大化，不受系统深色/浅色主题影响"""
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setObjectName("titleBar")
+        self.setFixedHeight(40)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 0, 10, 0)
+        lay.setSpacing(10)
+        lay.addWidget(MiniBrand())
+        label = QLabel("FastDownloader · 多任务多线程下载器")
+        label.setObjectName("summary")
+        lay.addWidget(label)
+        lay.addStretch()
+        self.btn_min = QPushButton("─")
+        self.btn_max = QPushButton("□")
+        self.btn_close = QPushButton("×")
+        for b in (self.btn_min, self.btn_max, self.btn_close):
+            b.setObjectName("winBtn")
+            b.setToolTip({"─": "最小化", "□": "最大化", "×": "关闭"}[b.text()])
+            lay.addWidget(b)
+        self.btn_close.setObjectName("winBtnClose")
+        self.btn_min.clicked.connect(win.showMinimized)
+        self.btn_max.clicked.connect(win.toggle_maximize)
+        self.btn_close.clicked.connect(win.close)
+        self._drag_origin = None
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_origin = event.globalPosition().toPoint() - self.win.frameGeometry().topLeft()
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self._drag_origin is not None:
+            if self.win.isMaximized():
+                self.win.showNormal()
+                self._drag_origin = event.globalPosition().toPoint() - QPoint(
+                    self.win.width() // 2, 20)
+            self.win.move(event.globalPosition().toPoint() - self._drag_origin)
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self._drag_origin = None
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.win.toggle_maximize()
+            event.accept()
+
+
 def make_card(title, hint=""):
     """生成带香槟金竖条标题的白色卡片"""
     card = QFrame()
@@ -861,6 +942,8 @@ class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("FastDownloader · 多任务多线程下载器")
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
         self.resize(1020, 800)
         self.setMinimumSize(900, 680)
         self.manager = TaskManager()
@@ -876,11 +959,78 @@ class MainWindow(QWidget):
         self.pending_timer.start(800)
         self.update_browser_button()
 
+    def toggle_maximize(self):
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange:
+            self._apply_max_state()
+
+    def _apply_max_state(self):
+        maximized = self.isMaximized()
+        self.shell.setObjectName("shellMax" if maximized else "shell")
+        self.shell.setStyleSheet("")
+        self.outer.setContentsMargins(0, 0, 0, 0 if maximized else 8)
+        self.title_bar.btn_max.setText("❐" if maximized else "□")
+        self.title_bar.btn_max.setToolTip("还原" if maximized else "最大化")
+
+    def nativeEvent(self, event_type, message):
+        """无边框窗口：边缘 8px 支持系统级拖拽缩放"""
+        if event_type in ("windows_generic_MSG", b"windows_generic_MSG"):
+            msg = ctypes.wintypes.MSG.from_address(int(message))
+            if msg.message == 0x0084:      # WM_NCHITTEST
+                lp = msg.lParam
+                x = ctypes.c_short(lp & 0xFFFF).value
+                y = ctypes.c_short((lp >> 16) & 0xFFFF).value
+                r = self.frameGeometry()
+                m = 0 if self.isMaximized() else 8
+                left = x <= r.left() + m
+                right = x >= r.right() - m
+                top = y <= r.top() + m
+                bottom = y >= r.bottom() - m
+                hit = 0
+                if top and left:
+                    hit = 13
+                elif top and right:
+                    hit = 14
+                elif bottom and left:
+                    hit = 16
+                elif bottom and right:
+                    hit = 17
+                elif left:
+                    hit = 10
+                elif right:
+                    hit = 11
+                elif top:
+                    hit = 12
+                elif bottom:
+                    hit = 15
+                if hit:
+                    return True, hit
+        return super().nativeEvent(event_type, message)
+
     def build_ui(self):
         self.setStyleSheet(STYLE_SHEET)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(22, 18, 22, 14)
-        root.setSpacing(12)
+        self.outer = QVBoxLayout(self)
+        self.outer.setContentsMargins(8, 8, 8, 8)
+        self.shell = QFrame()
+        self.shell.setObjectName("shell")
+        shadow = QGraphicsDropShadowEffect(self.shell)
+        shadow.setBlurRadius(22)
+        shadow.setOffset(0, 2)
+        shadow.setColor(QColor(45, 40, 30, 36))
+        self.shell.setGraphicsEffect(shadow)
+        self.outer.addWidget(self.shell)
+
+        root = QVBoxLayout(self.shell)
+        root.setContentsMargins(18, 0, 18, 14)
+        root.setSpacing(10)
+        self.title_bar = TitleBar(self)
+        root.addWidget(self.title_bar)
 
         # 品牌头部
         head = QHBoxLayout()
