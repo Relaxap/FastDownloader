@@ -23,12 +23,13 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QTextCursor
+from PySide6.QtCore import QObject, QTimer, Signal, Qt, QPointF, QRectF
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QTextCursor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QFileDialog, QGroupBox,
+    QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QStyle, QStyledItemDelegate, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -622,6 +623,236 @@ def is_browser_integration_installed():
         return False
 
 
+# ----------------------------- 浅色高雅视觉主题 -----------------------------
+
+PALETTE = {
+    "bg": "#F6F4F0",           # 温润象牙白
+    "card": "#FFFFFF",
+    "line": "#E5E0D7",
+    "line_soft": "#F0ECE5",
+    "row_alt": "#FBFAF8",
+    "ink": "#2C3035",
+    "ink_soft": "#7B7770",
+    "ink_faint": "#A7A199",
+    "accent": "#3E5A6B",       # 雾蓝墨
+    "accent_hover": "#324B59",
+    "accent_light": "#6F8B9B",
+    "accent_pale": "#ECF1F4",
+    "gold": "#B49361",         # 香槟金
+    "track": "#EAE6DF",
+    "ok": "#4B7A63", "ok_bg": "#EAF3EE",
+    "warn": "#A67C52", "warn_bg": "#F8F0E6",
+    "err": "#A85A5A", "err_bg": "#F9ECEC",
+    "wait": "#6F7480", "wait_bg": "#F0F1F3",
+}
+
+STATUS_COLORS = {
+    "下载中": (PALETTE["accent_pale"], PALETTE["accent"]),
+    "已完成": (PALETTE["ok_bg"], PALETTE["ok"]),
+    "已暂停": (PALETTE["warn_bg"], PALETTE["warn"]),
+    "等待中": (PALETTE["wait_bg"], PALETTE["wait"]),
+    "探测中": (PALETTE["wait_bg"], PALETTE["wait"]),
+    "失败": (PALETTE["err_bg"], PALETTE["err"]),
+    "已取消": (PALETTE["wait_bg"], PALETTE["ink_faint"]),
+}
+
+STYLE_SHEET = f"""
+    QWidget {{ background: {PALETTE['bg']}; color: {PALETTE['ink']}; }}
+    QFrame#card {{ background: {PALETTE['card']}; border: 1px solid {PALETTE['line']}; border-radius: 12px; }}
+    QFrame#accentBar {{ background: {PALETTE['gold']}; border: 0; border-radius: 2px; }}
+    QFrame#divider {{ background: {PALETTE['line']}; border: 0; max-height: 1px; }}
+    QLabel#brandTitle {{ font-size: 21px; font-weight: 500; color: {PALETTE['ink']}; }}
+    QLabel#brandSub {{ font-size: 10px; color: {PALETTE['ink_faint']}; }}
+    QLabel#section {{ font-size: 11px; font-weight: 600; color: {PALETTE['ink']}; }}
+    QLabel#hint {{ font-size: 10px; color: {PALETTE['ink_faint']}; }}
+    QLabel#field {{ font-size: 10px; color: {PALETTE['ink_soft']}; }}
+    QLabel#summary {{ font-size: 10px; color: {PALETTE['ink_faint']}; }}
+
+    QPushButton {{
+        background: {PALETTE['card']}; color: {PALETTE['ink']};
+        border: 1px solid {PALETTE['line']}; border-radius: 7px;
+        padding: 7px 14px; font-size: 10px;
+    }}
+    QPushButton:hover {{ background: #FAF8F4; border-color: #CFC8BC; }}
+    QPushButton:pressed {{ background: #F0ECE5; }}
+    QPushButton:disabled {{ color: #C0BBB2; background: #FBFAF8; border-color: #EFECE5; }}
+    QPushButton#primary {{
+        background: {PALETTE['accent']}; color: #FFFFFF;
+        border: 1px solid {PALETTE['accent']}; border-radius: 7px;
+        padding: 8px 22px; font-size: 10px; font-weight: 600;
+    }}
+    QPushButton#primary:hover {{ background: {PALETTE['accent_hover']}; border-color: {PALETTE['accent_hover']}; }}
+    QPushButton#ghost {{ background: transparent; border-color: transparent; color: {PALETTE['ink_soft']}; }}
+    QPushButton#ghost:hover {{ background: {PALETTE['line_soft']}; border-color: transparent; color: {PALETTE['ink']}; }}
+    QPushButton#installed {{ border-color: #D7E3DA; color: {PALETTE['ok']}; background: {PALETTE['ok_bg']}; }}
+
+    QLineEdit, QPlainTextEdit, QComboBox {{
+        background: #FCFBF9; color: {PALETTE['ink']};
+        border: 1px solid {PALETTE['line']}; border-radius: 7px;
+        padding: 7px 10px; font-size: 10px;
+        selection-background-color: #DCE6EB;
+    }}
+    QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{
+        background: #FFFFFF; border-color: #9EB4BF;
+    }}
+    QLineEdit#dir {{ padding: 7px 10px; }}
+    QPlainTextEdit#url {{ padding: 9px 11px; }}
+    QPlainTextEdit#log {{
+        background: #FAF9F6; border: 1px solid {PALETTE['line_soft']};
+        border-radius: 8px; padding: 8px 10px; font-size: 9px;
+    }}
+    QComboBox::drop-down {{ border: 0; width: 22px; }}
+    QComboBox::down-arrow {{ image: none; }}
+    QComboBox QAbstractItemView {{
+        background: #FFFFFF; border: 1px solid {PALETTE['line']};
+        border-radius: 6px; padding: 4px; outline: 0;
+        selection-background-color: {PALETTE['accent_pale']};
+    }}
+
+    QTableWidget {{
+        background: {PALETTE['card']}; border: 0; outline: 0;
+        gridline-color: transparent;
+    }}
+    QTableWidget::item {{ border: 0; }}
+    QHeaderView {{ background: transparent; }}
+    QHeaderView::section {{
+        background: #FAF9F6; color: {PALETTE['ink_soft']};
+        font-size: 10px; font-weight: 600; padding: 10px 10px;
+        border: 0; border-bottom: 1px solid {PALETTE['line']};
+    }}
+    QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
+    QScrollBar::handle:vertical {{ background: #DAD4C9; border-radius: 4px; min-height: 24px; }}
+    QScrollBar::handle:vertical:hover {{ background: #C4BCB0; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+    QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 2px; }}
+    QScrollBar::handle:horizontal {{ background: #DAD4C9; border-radius: 4px; min-width: 24px; }}
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
+    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
+"""
+
+
+def _draw_cell_background(painter, option, index):
+    bg = QColor(PALETTE["row_alt"] if index.row() % 2 else PALETTE["card"])
+    if option.state & QStyle.State_Selected:
+        bg = QColor(PALETTE["accent_pale"])
+    painter.fillRect(option.rect, bg)
+    painter.setPen(QPen(QColor(PALETTE["line_soft"]), 1))
+    painter.drawLine(option.rect.bottomLeft(), option.rect.bottomRight())
+
+
+class CellDelegate(QStyledItemDelegate):
+    """常规文本单元格：统一留白、字色与细分隔线"""
+    def paint(self, painter, option, index):
+        painter.save()
+        _draw_cell_background(painter, option, index)
+        painter.setRenderHint(QPainter.Antialiasing)
+        col = index.column()
+        painter.setFont(QFont("Microsoft YaHei UI", 9))
+        painter.setPen(QColor(PALETTE["ink"] if col == 0 else PALETTE["ink_soft"]))
+        text = str(index.data(Qt.DisplayRole) or "")
+        painter.drawText(
+            QRectF(option.rect.left() + 12, option.rect.top(),
+                   option.rect.width() - 24, option.rect.height()),
+            Qt.AlignVCenter | Qt.AlignLeft, text)
+        painter.restore()
+
+
+class ProgressDelegate(CellDelegate):
+    """圆角细进度条 + 百分比"""
+    def paint(self, painter, option, index):
+        painter.save()
+        _draw_cell_background(painter, option, index)
+        painter.setRenderHint(QPainter.Antialiasing)
+        raw = str(index.data(Qt.DisplayRole) or "0").rstrip("%")
+        try:
+            pct = max(0.0, min(100.0, float(raw)))
+        except ValueError:
+            pct = 0.0
+        r = option.rect
+        bar = QRectF(r.left() + 12, r.center().y() - 3, max(16, r.width() - 64), 6)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(PALETTE["track"]))
+        painter.drawRoundedRect(bar, 3, 3)
+        if pct > 0:
+            fill_w = max(6.0, bar.width() * pct / 100.0)
+            grad = QLinearGradient(bar.left(), bar.top(), bar.left() + fill_w, bar.top())
+            grad.setColorAt(0, QColor(PALETTE["accent"]))
+            grad.setColorAt(1, QColor(PALETTE["accent_light"]))
+            painter.setBrush(grad)
+            painter.drawRoundedRect(QRectF(bar.left(), bar.top(), min(fill_w, bar.width()), bar.height()), 3, 3)
+        painter.setPen(QColor(PALETTE["ink_soft"]))
+        painter.setFont(QFont("Microsoft YaHei UI", 9))
+        painter.drawText(QRectF(r.right() - 46, r.top(), 36, r.height()),
+                         Qt.AlignVCenter | Qt.AlignRight, f"{pct:.0f}%")
+        painter.restore()
+
+
+class StatusDelegate(CellDelegate):
+    """柔和胶囊状态徽章"""
+    def paint(self, painter, option, index):
+        painter.save()
+        _draw_cell_background(painter, option, index)
+        painter.setRenderHint(QPainter.Antialiasing)
+        status = str(index.data(Qt.DisplayRole) or "")
+        bg, fg = STATUS_COLORS.get(status, (PALETTE["wait_bg"], PALETTE["wait"]))
+        r = option.rect
+        pill = QRectF(r.left() + 12, r.center().y() - 11, min(78, r.width() - 22), 22)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(bg))
+        painter.drawRoundedRect(pill, 11, 11)
+        painter.setBrush(QColor(fg))
+        painter.drawEllipse(QRectF(pill.left() + 9, pill.center().y() - 2.5, 5, 5))
+        painter.setPen(QColor(fg))
+        painter.setFont(QFont("Microsoft YaHei UI", 9))
+        painter.drawText(QRectF(pill.left() + 19, pill.top(), pill.width() - 23, pill.height()),
+                         Qt.AlignVCenter | Qt.AlignLeft, status)
+        painter.restore()
+
+
+class BrandMark(QWidget):
+    """顶部香槟金下载箭头徽章"""
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(44, 44)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(PALETTE["accent"]))
+        p.drawRoundedRect(QRectF(1, 1, 42, 42), 11, 11)
+        p.setBrush(QColor(PALETTE["gold"]))
+        p.drawRoundedRect(QRectF(19.5, 10, 5, 15), 2.5, 2.5)
+        p.drawPolygon([QPointF(11.5, 21), QPointF(32.5, 21), QPointF(22, 33)])
+        p.end()
+
+
+def make_card(title, hint=""):
+    """生成带香槟金竖条标题的白色卡片"""
+    card = QFrame()
+    card.setObjectName("card")
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(18, 14, 18, 14)
+    lay.setSpacing(10)
+    head = QHBoxLayout()
+    head.setSpacing(9)
+    bar = QFrame()
+    bar.setObjectName("accentBar")
+    bar.setFixedSize(3, 14)
+    lbl = QLabel(title)
+    lbl.setObjectName("section")
+    head.addWidget(bar)
+    head.addWidget(lbl)
+    if hint:
+        h = QLabel(hint)
+        h.setObjectName("hint")
+        head.addWidget(h)
+    head.addStretch()
+    lay.addLayout(head)
+    return card, lay
+
+
 # ----------------------------- 图形界面 -----------------------------
 
 class MainWindow(QWidget):
@@ -630,8 +861,8 @@ class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("FastDownloader · 多任务多线程下载器")
-        self.resize(980, 720)
-        self.setMinimumSize(860, 620)
+        self.resize(1020, 800)
+        self.setMinimumSize(900, 680)
         self.manager = TaskManager()
         self.manager.sig_added.connect(self.on_task_added)
         self.manager.sig_changed.connect(self.on_task_changed)
@@ -646,76 +877,106 @@ class MainWindow(QWidget):
         self.update_browser_button()
 
     def build_ui(self):
+        self.setStyleSheet(STYLE_SHEET)
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(8)
+        root.setContentsMargins(22, 18, 22, 14)
+        root.setSpacing(12)
 
+        # 品牌头部
         head = QHBoxLayout()
-        title = QLabel("FastDownloader  多线程下载器")
-        title.setFont(QFont("Microsoft YaHei UI", 15, QFont.Bold))
-        sub = QLabel("  多任务队列 · 分片加速 · 断点续传 · 浏览器右键接管")
-        sub.setStyleSheet("color:#666;")
-        head.addWidget(title)
-        head.addWidget(sub)
+        head.setSpacing(12)
+        head.addWidget(BrandMark())
+        brand = QVBoxLayout()
+        brand.setSpacing(2)
+        title = QLabel("FastDownloader")
+        title.setObjectName("brandTitle")
+        sub = QLabel("多任务队列  ·  分片加速  ·  断点续传  ·  浏览器右键接管")
+        sub.setObjectName("brandSub")
+        brand.addWidget(title)
+        brand.addWidget(sub)
+        head.addLayout(brand)
         head.addStretch()
         self.btn_install = QPushButton("安装浏览器右键")
         self.btn_install.clicked.connect(self.do_browser_install)
         btn_uninstall = QPushButton("卸载浏览器右键")
+        btn_uninstall.setObjectName("ghost")
         btn_uninstall.clicked.connect(self.do_browser_uninstall)
         head.addWidget(self.btn_install)
         head.addWidget(btn_uninstall)
         root.addLayout(head)
 
-        # 链接输入（支持批量多行）
-        g_add = QGroupBox("添加下载任务（每行一个链接，可一次粘贴多个）")
-        v_add = QVBoxLayout(g_add)
+        divider = QFrame()
+        divider.setObjectName("divider")
+        root.addWidget(divider)
+
+        # 新建任务卡片
+        card_add, v_add = make_card("新建下载任务", "每行一个链接，支持批量粘贴")
         self.url_edit = QPlainTextEdit()
-        self.url_edit.setFixedHeight(64)
+        self.url_edit.setObjectName("url")
+        self.url_edit.setFixedHeight(68)
         self.url_edit.setPlaceholderText("粘贴一个或多个 http:// / https:// 下载链接，每行一个…")
         v_add.addWidget(self.url_edit)
-        r_add = QHBoxLayout()
-        r_add.addWidget(QLabel("保存到文件夹："))
+
+        r_dir = QHBoxLayout()
+        r_dir.setSpacing(8)
+        lab_dir = QLabel("保存位置")
+        lab_dir.setObjectName("field")
         self.dir_edit = QLineEdit(os.path.join(os.path.expanduser("~"), "Downloads"))
-        btn_choose = QPushButton("选择文件夹…")
+        self.dir_edit.setObjectName("dir")
+        btn_choose = QPushButton("浏览…")
         btn_choose.clicked.connect(self.choose_dir)
         btn_open = QPushButton("打开")
+        btn_open.setObjectName("ghost")
         btn_open.clicked.connect(self.open_folder)
-        r_add.addWidget(self.dir_edit, 1)
-        r_add.addWidget(btn_choose)
-        r_add.addWidget(btn_open)
-        r_add.addSpacing(10)
-        r_add.addWidget(QLabel("同时下载："))
-        self.conc_box = QComboBox()
-        self.conc_box.addItems(["1", "2", "3", "4"])
-        self.conc_box.setCurrentText("2")
-        self.conc_box.currentTextChanged.connect(
-            lambda v: setattr(self.manager, "max_concurrent", int(v)))
-        r_add.addWidget(self.conc_box)
-        r_add.addWidget(QLabel("每任务线程："))
-        self.thread_box = QComboBox()
-        self.thread_box.addItems(["4", "8", "12", "16", "20", "32"])
-        self.thread_box.setCurrentText("12")
-        self.thread_box.currentTextChanged.connect(
-            lambda v: setattr(self.manager, "default_threads", int(v)))
-        r_add.addWidget(self.thread_box)
+        r_dir.addWidget(lab_dir)
+        r_dir.addWidget(self.dir_edit, 1)
+        r_dir.addWidget(btn_choose)
+        r_dir.addWidget(btn_open)
+        v_add.addLayout(r_dir)
+
+        r_opt = QHBoxLayout()
+        r_opt.setSpacing(8)
+        for label, widget, items, cur, attr in [
+            ("同时下载", "conc_box", ["1", "2", "3", "4"], "2", "max_concurrent"),
+            ("每任务线程", "thread_box", ["4", "8", "12", "16", "20", "32"], "12", "default_threads"),
+        ]:
+            lab = QLabel(label)
+            lab.setObjectName("field")
+            box = QComboBox()
+            box.addItems(items)
+            box.setCurrentText(cur)
+            box.setFixedWidth(64)
+            box.currentTextChanged.connect(
+                lambda v, a=attr: setattr(self.manager, a, int(v)))
+            setattr(self, widget, box)
+            r_opt.addWidget(lab)
+            r_opt.addWidget(box)
+            r_opt.addSpacing(8)
+        r_opt.addStretch()
         btn_add = QPushButton("添加到队列")
         btn_add.setObjectName("primary")
         btn_add.clicked.connect(self.do_add_tasks)
-        r_add.addWidget(btn_add)
-        v_add.addLayout(r_add)
-        root.addWidget(g_add)
+        r_opt.addWidget(btn_add)
+        v_add.addLayout(r_opt)
+        root.addWidget(card_add)
 
-        # 任务列表
-        g_tasks = QGroupBox("任务队列")
-        vt = QVBoxLayout(g_tasks)
+        # 任务队列卡片
+        card_tasks, vt = make_card("任务队列", "双击任务行打开所在文件夹")
         self.table = QTableWidget(0, len(self.COLS))
         self.table.setHorizontalHeaderLabels(self.COLS)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        plain = CellDelegate(self.table)
+        self.table.setItemDelegate(plain)
+        self.table.setItemDelegateForColumn(2, ProgressDelegate(self.table))
+        self.table.setItemDelegateForColumn(4, StatusDelegate(self.table))
         hdr = self.table.horizontalHeader()
+        hdr.setFixedHeight(36)
+        hdr.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.table.setMinimumHeight(190)
         hdr.setSectionResizeMode(0, QHeaderView.Stretch)
-        for c, w in [(1, 90), (2, 110), (3, 100), (4, 90), (5, 190)]:
+        for c, w in [(1, 96), (2, 134), (3, 108), (4, 104), (5, 190)]:
             hdr.setSectionResizeMode(c, QHeaderView.Interactive)
             self.table.setColumnWidth(c, w)
         self.table.verticalHeader().setVisible(False)
@@ -723,51 +984,64 @@ class MainWindow(QWidget):
         vt.addWidget(self.table)
 
         hb = QHBoxLayout()
+        hb.setSpacing(7)
         for text, fn in [
             ("开始/继续", self.do_resume_selected),
             ("暂停", self.do_pause_selected),
             ("取消", self.do_cancel_selected),
             ("删除任务", self.do_remove_selected),
-            ("全部继续", self.manager.resume_all),
-            ("全部暂停", self.manager.pause_all),
-            ("清空已结束", self.manager.clear_finished),
         ]:
             b = QPushButton(text)
             b.clicked.connect(fn)
             hb.addWidget(b)
         hb.addStretch()
+        for text, fn in [
+            ("全部继续", self.manager.resume_all),
+            ("全部暂停", self.manager.pause_all),
+            ("清空已结束", self.manager.clear_finished),
+        ]:
+            b = QPushButton(text)
+            b.setObjectName("ghost")
+            b.clicked.connect(fn)
+            hb.addWidget(b)
         vt.addLayout(hb)
-        root.addWidget(g_tasks, 1)
+        root.addWidget(card_tasks, 1)
 
-        # 日志
-        g_log = QGroupBox("运行日志")
-        vl = QVBoxLayout(g_log)
+        # 日志卡片
+        card_log, vl = make_card("运行日志")
         self.log = QPlainTextEdit()
+        self.log.setObjectName("log")
         self.log.setReadOnly(True)
-        self.log.setMaximumHeight(150)
-        self.log.setFont(QFont("Consolas", 9))
-        self.log.setStyleSheet("background:#fafafa;")
+        self.log.setMaximumHeight(96)
+        self.log.setMinimumHeight(72)
+        self.log.setFont(QFont("Microsoft YaHei UI", 9))
         vl.addWidget(self.log)
-        root.addWidget(g_log)
+        root.addWidget(card_log)
 
-        self.setStyleSheet("""
-            QPushButton { padding: 5px 11px; border: 1px solid #c8d2dc; border-radius: 4px; background: #fff; }
-            QPushButton:hover { background: #eef4fb; }
-            QPushButton:disabled { color: #999; background: #f3f3f3; }
-            QPushButton#primary { background: #1a73e8; color: #fff; border-color: #1a73e8; font-weight: bold; }
-            QPushButton#primary:hover { background: #1765cc; }
-            QLineEdit, QPlainTextEdit, QComboBox { border: 1px solid #c8d2dc; border-radius: 4px; padding: 4px 7px; }
-            QGroupBox { font-weight: bold; margin-top: 6px; }
-            QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
-            QTableWidget { border: 1px solid #d8e0e8; gridline-color: #e8eef4; }
-        """)
+        foot = QHBoxLayout()
+        self.summary = QLabel("共 0 个任务")
+        self.summary.setObjectName("summary")
+        foot.addWidget(self.summary)
+        foot.addStretch()
+        ver = QLabel("FastDownloader v1.0.0")
+        ver.setObjectName("summary")
+        foot.addWidget(ver)
+        root.addLayout(foot)
+
         self.append_log("提示：可批量粘贴链接；双击任务行打开所在文件夹；中断后点击「开始/继续」自动断点续传。")
 
     def append_log(self, msg, tag=""):
-        color = "#c00000" if tag == "err" else ("#007a33" if tag == "ok" else "#222222")
-        self.log.appendHtml(f'<span style="color:{color}">[{time.strftime("%H:%M:%S")}] '
-                            f'{msg.replace(chr(10), "<br>")}</span>')
+        color = PALETTE["err"] if tag == "err" else (PALETTE["ok"] if tag == "ok" else PALETTE["ink_soft"])
+        self.log.appendHtml(f'<span style="color:{PALETTE["ink_faint"]}">[{time.strftime("%H:%M:%S")}]</span> '
+                            f'<span style="color:{color}">{msg.replace(chr(10), "<br>")}</span>')
         self.log.moveCursor(QTextCursor.End)
+
+    def update_summary(self):
+        tasks = list(self.manager.tasks.values())
+        running = sum(1 for t in tasks if t.status in ("下载中", "探测中", "等待中"))
+        paused = sum(1 for t in tasks if t.status == "已暂停")
+        done = sum(1 for t in tasks if t.status == "已完成")
+        self.summary.setText(f"共 {len(tasks)} 个任务  ·  下载中 {running}  ·  已暂停 {paused}  ·  已完成 {done}")
 
     def choose_dir(self):
         d = QFileDialog.getExistingDirectory(self, "选择下载保存文件夹", self.dir_edit.text().strip())
@@ -821,10 +1095,12 @@ class MainWindow(QWidget):
     def on_task_added(self, tid):
         row = self.table.rowCount()
         self.table.insertRow(row)
+        self.table.setRowHeight(row, 42)
         self.row_of[tid] = row
         for col in range(len(self.COLS)):
             self.table.setItem(row, col, QTableWidgetItem(""))
         self.on_task_changed(tid)
+        self.update_summary()
 
     def on_task_removed(self, tid):
         row = self.row_of.pop(tid, None)
@@ -833,6 +1109,7 @@ class MainWindow(QWidget):
             for k, r in list(self.row_of.items()):
                 if r > row:
                     self.row_of[k] = r - 1
+        self.update_summary()
 
     def on_task_changed(self, tid):
         item = self.manager.tasks.get(tid)
@@ -848,15 +1125,16 @@ class MainWindow(QWidget):
             f"{item.total/1048576:.1f} MB" if item.total else "-",
             f"{pct:.1f}%",
             spd if item.status == "下载中" else (f"剩余 {eta}" if item.status == "已暂停" and item.eta else "-"),
-            item.status + (f"（{item.error}）" if item.status == "失败" and item.error else ""),
+            item.status,
             item.out_dir,
         ]
         for col, val in enumerate(vals):
-            cell = self.table.item(row, col)
-            cell.setText(val)
-            if col == 4:
-                color = {"已完成": "#007a33", "失败": "#c00000", "已暂停": "#b06000"}.get(item.status, "#222222")
-                cell.setForeground(QColor(color))
+            self.table.item(row, col).setText(val)
+        if item.status == "失败" and item.error:
+            self.table.item(row, 4).setToolTip(item.error)
+        elif item.sha256:
+            self.table.item(row, 4).setToolTip(f"SHA256：{item.sha256}")
+        self.update_summary()
 
     def on_task_done(self, tid, ok, msg):
         if ok:
@@ -898,8 +1176,10 @@ class MainWindow(QWidget):
             pass
 
     def update_browser_button(self):
-        self.btn_install.setText("浏览器右键：已安装" if is_browser_integration_installed()
-                                 else "安装浏览器右键")
+        installed = is_browser_integration_installed()
+        self.btn_install.setText("浏览器右键：已安装" if installed else "安装浏览器右键")
+        self.btn_install.setObjectName("installed" if installed else "")
+        self.btn_install.setStyleSheet("")
 
     def do_browser_install(self):
         ok, info = install_browser_integration()
