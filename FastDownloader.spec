@@ -5,7 +5,7 @@ a = Analysis(
     ['fast_download_gui.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[('app_icon.ico', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
